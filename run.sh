@@ -16,6 +16,7 @@ cd $source_dir
 source ./env.sh
 
 echo "[INFO] Start the crash monitor:"
+mkdir -p "$report_dir" "$dmpfile_dir"
 # record the core dump files before the executor is run
 before_list_file=$(mktemp)
 trap 'rm -f -- "$before_list_file"' EXIT

@@ -1,4 +1,9 @@
 if [ -z "$ENGINEAI_ROBOTICS_DIR" ]; then
+    if [ -f /opt/ros/humble/setup.sh ]; then
+        # Load ROS 2 runtime paths required by urdfdom and related dependencies.
+        source /opt/ros/humble/setup.sh
+    fi
+
     export ENGINEAI_ROBOTICS_DIR="$PWD"
     echo "[INFO] ENGINEAI_ROBOTICS_DIR=$ENGINEAI_ROBOTICS_DIR"
 

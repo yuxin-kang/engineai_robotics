@@ -34,6 +34,7 @@ tasks:
       - passive
       - walk
       - dance
+      - punch
     key: [LB, A]
 
   - motion: walk
@@ -46,6 +47,7 @@ tasks:
       - passive
       - pd_stand
       - dance
+      - punch
     key: [LB, B]
 
   - motion: dance
@@ -59,3 +61,16 @@ tasks:
       - walk
     auto_transition: walk
     key: [RB, B]
+
+  - motion: punch
+    period: 0.02
+    runner:
+      - name: rl_dance_example_runner
+        enabled: true
+        param_tag: rl_punch_example
+    manual_transition:
+      - passive
+      - pd_stand
+      - walk
+    auto_transition: walk
+    key: [LB, X]

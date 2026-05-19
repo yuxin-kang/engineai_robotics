@@ -32,6 +32,7 @@
 #include <mujoco/mjvisualize.h>
 #include <mujoco/mjxmacro.h>
 #include <mujoco/mujoco.h>
+#include "../elastic_band.h"
 #include "array_safety.h"
 #include "lodepng.h"
 #include "platform_ui_adapter.h"
@@ -1472,6 +1473,7 @@ void UiEvent(mjuiState* state) {
 
           // not in scrubber: step, add to history buffer
           else {
+            ApplyElasticBandForce(sim->m_, sim->d_);
             mj_step(sim->m_, sim->d_);
             sim->AddToHistory();
           }
@@ -1496,6 +1498,20 @@ void UiEvent(mjuiState* state) {
           UpdateProfiler(sim, sim->m_, sim->d_);
           UpdateSensor(sim, sim->m_, sim->d_);
         }
+        break;
+
+      case '7':
+      case mjKEY_UP:
+        AdjustElasticBandRestLength(-0.1);
+        break;
+
+      case '8':
+      case mjKEY_DOWN:
+        AdjustElasticBandRestLength(0.1);
+        break;
+
+      case '9':
+        ToggleElasticBand();
         break;
 
       case mjKEY_PAGE_UP:  // select parent body

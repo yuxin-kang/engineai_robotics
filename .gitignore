@@ -30,6 +30,17 @@
 **/.neptune/*
 docker/artifacts/
 *.tmp
+*.log
+*.onnx
+*.pt
+*.pth
+*.ckpt
+nohup.out
+MUJOCO_LOG.TXT
+*.bak
+*.orig
+*.swp
+*.swo
 
 # Isaac-Sim packman
 _isaac_sim*

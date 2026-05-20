@@ -35,6 +35,9 @@ tasks:
       - walk
       - dance
       - punch
+      - zhiquan_combo
+      - kick_540cut
+      - zhiquan_base
     key: [LB, A]
 
   - motion: walk
@@ -48,6 +51,9 @@ tasks:
       - pd_stand
       - dance
       - punch
+      - zhiquan_combo
+      - kick_540cut
+      - zhiquan_base
     key: [LB, B]
 
   - motion: dance
@@ -73,4 +79,43 @@ tasks:
       - pd_stand
       - walk
     auto_transition: walk
-    key: [LB, X]
+    key: [RB, CROSS_X_UP]
+
+  - motion: zhiquan_combo
+    period: 0.02
+    runner:
+      - name: rl_dance_example_runner
+        enabled: true
+        param_tag: rl_zhiquan_combo_example
+    manual_transition:
+      - passive
+      - pd_stand
+      - walk
+    auto_transition: walk
+    key: [RB, CROSS_X_DOWN]
+
+  - motion: kick_540cut
+    period: 0.02
+    runner:
+      - name: rl_dance_example_runner
+        enabled: true
+        param_tag: rl_540cut_example
+    manual_transition:
+      - passive
+      - pd_stand
+      - walk
+    auto_transition: walk
+    key: [RB, CROSS_Y_RIGHT]
+
+  - motion: zhiquan_base
+    period: 0.02
+    runner:
+      - name: rl_dance_example_runner
+        enabled: true
+        param_tag: rl_zhiquan_base_example
+    manual_transition:
+      - passive
+      - pd_stand
+      - walk
+    auto_transition: walk
+    key: [RB, CROSS_Y_LEFT]

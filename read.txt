@@ -1,0 +1,57 @@
+##  操控   ###########################################################################################################################################################################
+我按当前代码和配置看，以 t800 为准，walk 可以直接切到 5 个动作：dance、punch、zhiquan_combo、kick_540cut、zhiquan_base。另外也能从 walk 回
+  pd_stand 或进 passive。依据是 assets/config/t800/task_motion/default.yaml:43。
+
+  从 Walk 可切换的动作
+
+  ┌───────────────┬─────────────────┬───────────────┐
+  │ 目标状态      │ 动作含义        │ 按键          │
+  ├───────────────┼─────────────────┼───────────────┤
+  │ dance         │ victory 舞蹈    │ RB + B        │
+  │ punch         │ 出拳/摆拳动作   │ RB + 十字键上 │
+  │ zhiquan_combo │ 直拳 combo      │ RB + 十字键下 │
+  │ kick_540cut   │ 540 回旋踢/切腿 │ RB + 十字键右 │
+  │ zhiquan_base  │ 基础直拳        │ RB + 十字键左 │
+  │ pd_stand      │ 回稳定站立      │ LB + A        │
+  │ passive       │ 软急停/阻尼被动 │ LB + RB       │
+  └───────────────┴─────────────────┴───────────────┘
+
+  十字键映射来自 core/include/data/gamepad_info/gamepad_info.h:20：CROSS_X_UP/DOWN 是上/下，CROSS_Y_LEFT/RIGHT 是左/右。
+
+  完整操作流程
+
+  1. 启动程序。当前 t800 是 active_mode: sim，见 assets/config/t800/mode.yaml:1。仿真一般跑：
+     ./scripts/run_mujoco.sh t800
+  2. 进入安全状态：LB + RB 进 passive。
+  3. 站立：LB + A 进 pd_stand，等机器人站稳。
+  4. 行走：LB + B 进 walk。行走中摇杆控制速度：左摇杆前后控制前后速度，左摇杆左右控制横移，右摇杆左右控制转向，对应代码在 src/runner/
+     rl_walking_example/src/rl_walking_example_runner.cc:254。
+  5. 在 walk 中切动作：按上表的 RB + ...。这些动作都复用 rl_dance_example_runner，只是不同 param_tag 加载不同 policy/轨迹。
+  6. 动作结束后配置上会回 walk；如果没自动回，手动按 LB + B 回 walk。任何异常优先 LB + RB 切 passive。
+
+  注意：README 里的状态表是简化/旧说明，当前 t800 的真实按键以 assets/config/t800/task_motion/default.yaml 为准。pm01_edu 配置更少，walk 只直接切
+  dance，按键是 RB + B。
+
+
+衔接调参：!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+  - 0 ~ m：不跑 tracking policy，腿 + TORSO 插到参考动作第 0 帧；肩/肘/头同时按总时长 m+n 插值。
+  - m：policy 从 policy_step = 0 开始启动。
+  - m ~ m+blend：腿 + TORSO 从第 0 帧目标短暂 blend 到 policy 输出。
+  - m ~ m+n：肩/肘/头继续插值覆盖，目标是 policy 运行 n 秒后的参考帧。
+  - m+n 后：全身完全走 tracking policy。
+  - 状态机在 src/runner/rl_dance_example/src/rl_dance_example_runner.cc:197
+  - 参数解析和关节分组在 src/runner/rl_dance_example/src/rl_dance_example_runner.cc:404
+  - 上半身仍只包含 SHOULDER/ELBOW/HEAD，TORSO 归入下半身侧，见 src/runner/rl_dance_example/src/rl_dance_example_runner.cc:48
+  - 新参数在 src/data/_param/rl_dance_example_param/rl_dance_example_param.h:30
+
+  punch 配置已改成：
+
+  lower_body_startup_interpolation_duration: 0.15
+  upper_body_startup_interpolation_duration: 0.5
+  lower_body_policy_blend_duration: 0.05
+
+  位置在 assets/config/t800/rl_punch_example/default.yaml:30。
+
+ 
+

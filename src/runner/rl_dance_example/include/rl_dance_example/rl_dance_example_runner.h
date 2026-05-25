@@ -32,6 +32,11 @@ class RlDanceExampleRunner : public MotionRunner {
  private:
   void CalculateObservation();
   void CalculateMotorCommand();
+  bool InitializeStartupInterpolation();
+  void ApplyLowerBodyStartupInterpolation(double phase);
+  void ApplyUpperBodyStartupInterpolation(double phase);
+  void ApplyLowerBodyPolicyBlend(double phase);
+  double GetControlPeriod() const;
   void SendMotorCommand();
   void initHistoryBuffers();
   void fillObsContextConstantPart();
@@ -61,6 +66,22 @@ class RlDanceExampleRunner : public MotionRunner {
   // --- First frame ---
   bool is_first_time_ = true;
   int policy_step = 0;
+  bool startup_policy_started_ = true;
+  double lower_body_startup_interpolation_duration_ = 0.0;
+  double upper_body_startup_interpolation_duration_ = 0.0;
+  double upper_body_startup_total_duration_ = 0.0;
+  double lower_body_policy_blend_duration_ = 0.0;
+  double startup_interpolation_time_ = 0.0;
+  double lower_body_policy_blend_time_ = 0.0;
+  int upper_body_interpolation_target_step_ = 0;
+  Eigen::VectorXd startup_full_q_init_;
+  Eigen::VectorXi lower_body_startup_joint_idx_;
+  Eigen::VectorXi upper_body_startup_joint_idx_;
+  Eigen::VectorXd lower_body_q_init_;
+  Eigen::VectorXd lower_body_q_target_;
+  Eigen::VectorXd lower_body_policy_blend_start_q_;
+  Eigen::VectorXd upper_body_q_init_;
+  Eigen::VectorXd upper_body_q_target_;
 
   // --- Joint and mapping ---
   std::shared_ptr<Eigen::VectorXi> policy2deploy_joint_idx_;

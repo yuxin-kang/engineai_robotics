@@ -23,12 +23,34 @@
 
 #include "rl_walking_example/rl_walking_example_runner.h"
 
+#include <algorithm>
+#include <array>
+#include <string>
+#include <string_view>
+
 #include <glog/logging.h>
 
+#include "math/interpolation.h"
 #include "math/rotation_matrix.h"
 #include "tool/concatenate_vector.h"
 
 namespace runner {
+namespace {
+
+constexpr std::array<std::string_view, 10> kUpperBodyLockJointNames = {
+    "J13_SHOULDER_PITCH_L",
+    "J14_SHOULDER_ROLL_L",
+    "J15_SHOULDER_YAW_L",
+    "J16_ELBOW_PITCH_L",
+    "J17_ELBOW_YAW_L",
+    "J18_SHOULDER_PITCH_R",
+    "J19_SHOULDER_ROLL_R",
+    "J20_SHOULDER_YAW_R",
+    "J21_ELBOW_PITCH_R",
+    "J22_ELBOW_YAW_R",
+};
+
+}  // namespace
 
 // ============================================================================
 // Construction
@@ -135,6 +157,7 @@ bool RlWalkingExampleRunner::Enter() {
   // --- Step 7: Reset runtime state ---
   time_ = 0.0;
   is_first_time_ = true;
+  upper_body_lock_initialized_ = false;
   command_.setZero();  // Remote command (vx, vy, yaw_rate) reset to zero
   imu_install_bias_ = param_->imu_install_bias.value_or(Eigen::Vector3d::Zero());  // IMU mounting bias compensation
 
@@ -146,6 +169,10 @@ bool RlWalkingExampleRunner::Enter() {
   // Record the actual joint positions at entry, can be used for smooth startup interpolation
   data_store_->joint_info.GetState(data::JointInfoType::kPosition, q_real_);
   initial_joint_q_ = q_real_;
+
+  if (!InitializeUpperBodyLock()) {
+    return false;
+  }
 
   return true;
 }
@@ -166,7 +193,8 @@ bool RlWalkingExampleRunner::Enter() {
  *   2. Update remote commands (gamepad input)
  *   3. Assemble the RL observation vector
  *   4. Run policy network inference and compute target joint positions
- *   5. Send motor commands
+ *   5. Apply optional upper-body position lock
+ *   6. Send motor commands
  */
 void RlWalkingExampleRunner::Run() {
   // Read current joint positions and velocities
@@ -176,7 +204,8 @@ void RlWalkingExampleRunner::Run() {
   UpdateRemoteCommand();    // Step 2: Update velocity commands from gamepad
   CalculateObservation();   // Step 3: Assemble the observation vector
   CalculateMotorCommand();  // Step 4: Run policy inference + compute target joint positions
-  SendMotorCommand();       // Step 5: Send motor commands to actuators
+  ApplyUpperBodyLock();     // Step 5: Keep arm joints at the configured pose if enabled
+  SendMotorCommand();       // Step 6: Send motor commands to actuators
 
   time_ += param_->control_dt;  // Accumulate elapsed runtime
 }
@@ -300,10 +329,20 @@ void RlWalkingExampleRunner::CalculateObservation() {
   // --- 2. Concatenate the single-step observation vector ---
   // Note: The velocity command (command_) is NOT included here; it is concatenated
   // separately in CalculateMotorCommand() as the policy network's command input.
+  Eigen::VectorXd joint_pos_obs = (q_real_ - default_joint_q_)(active_joint_idx_);
+  Eigen::VectorXd joint_vel_obs = qd_real_(active_joint_idx_);
+  if (upper_body_lock_enabled_ && upper_body_lock_initialized_) {
+    for (int i = 0; i < upper_body_lock_action_idx_.size(); ++i) {
+      const int action_idx = upper_body_lock_action_idx_(i);
+      joint_pos_obs(action_idx) = mlp_net_action_(action_idx) * action_scale_(action_idx);
+      joint_vel_obs(action_idx) = 0.0;
+    }
+  }
+
   Eigen::VectorXd mlp_net_observation_single = Eigen::VectorXd::Zero(param_->num_observations);
   mlp_net_observation_single <<                         //
-      (q_real_ - default_joint_q_)(active_joint_idx_),  // Joint position offset [num_actions]
-      qd_real_(active_joint_idx_),                      // Joint angular velocity [num_actions]
+      joint_pos_obs,                                    // Joint position offset [num_actions]
+      joint_vel_obs,                                    // Joint angular velocity [num_actions]
       mlp_net_action_,                                  // Previous action [num_actions]
       w_real,                                           // Body-frame angular velocity [3]
       projected_gravity_real;                           // Body-frame gravity projection [3]
@@ -380,6 +419,117 @@ void RlWalkingExampleRunner::CalculateMotorCommand() {
   // Non-active joints retain their default positions (not controlled by the policy)
   q_des_ = default_joint_q_;
   q_des_(active_joint_idx_) += mlp_net_action_.cwiseProduct(action_scale_);
+  qd_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
+  tau_ff_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
+}
+
+/**
+ * @brief Builds and validates the upper-body lock mapping.
+ *
+ * The lock is optional so older configs keep working unchanged. When enabled,
+ * the YAML must provide a 10-value target vector matching kUpperBodyLockJointNames.
+ */
+bool RlWalkingExampleRunner::InitializeUpperBodyLock() {
+  upper_body_lock_enabled_ = param_->upper_body_lock_enabled.value_or(false);
+  upper_body_lock_initialized_ = false;
+
+  if (!upper_body_lock_enabled_) {
+    upper_body_lock_interpolation_duration_ = 0.0;
+    upper_body_lock_joint_idx_.resize(0);
+    upper_body_lock_action_idx_.resize(0);
+    upper_body_lock_target_q_.resize(0);
+    upper_body_lock_initialized_ = true;
+    return true;
+  }
+
+  if (!param_->upper_body_lock_joint_q.has_value()) {
+    LOG(ERROR) << "Upper-body lock is enabled, but upper_body_lock_joint_q is missing.";
+    return false;
+  }
+  if (!param_->upper_body_lock_interpolation_duration.has_value()) {
+    LOG(ERROR) << "Upper-body lock is enabled, but upper_body_lock_interpolation_duration is missing.";
+    return false;
+  }
+
+  upper_body_lock_target_q_ = param_->upper_body_lock_joint_q.value();
+  upper_body_lock_interpolation_duration_ = param_->upper_body_lock_interpolation_duration.value();
+  if (upper_body_lock_target_q_.size() != static_cast<int>(kUpperBodyLockJointNames.size())) {
+    LOG(ERROR) << "upper_body_lock_joint_q size mismatch: expected " << kUpperBodyLockJointNames.size()
+               << ", got " << upper_body_lock_target_q_.size();
+    return false;
+  }
+  if (upper_body_lock_interpolation_duration_ < 0.0) {
+    LOG(ERROR) << "upper_body_lock_interpolation_duration must be non-negative, got "
+               << upper_body_lock_interpolation_duration_;
+    return false;
+  }
+
+  upper_body_lock_joint_idx_.resize(static_cast<int>(kUpperBodyLockJointNames.size()));
+  upper_body_lock_action_idx_.resize(static_cast<int>(kUpperBodyLockJointNames.size()));
+
+  for (int i = 0; i < static_cast<int>(kUpperBodyLockJointNames.size()); ++i) {
+    const std::string name(kUpperBodyLockJointNames[i]);
+    const auto joint_it = model_param_->joint_id_in_total_limb.find(name);
+    if (joint_it == model_param_->joint_id_in_total_limb.end()) {
+      LOG(ERROR) << "Upper-body lock joint not found in model: " << name;
+      return false;
+    }
+    upper_body_lock_joint_idx_(i) = joint_it->second;
+
+    bool found_action = false;
+    for (int action_idx = 0; action_idx < param_->num_actions; ++action_idx) {
+      if (param_->active_joint_names[action_idx] == name) {
+        upper_body_lock_action_idx_(i) = action_idx;
+        found_action = true;
+        break;
+      }
+    }
+    if (!found_action) {
+      LOG(ERROR) << "Upper-body lock joint is not in active_joint_names: " << name;
+      return false;
+    }
+  }
+
+  upper_body_lock_initialized_ = true;
+  LOG(INFO) << "Upper-body lock enabled. duration=" << upper_body_lock_interpolation_duration_ << "s";
+  return true;
+}
+
+/**
+ * @brief Applies the configured upper-body lock on top of the policy output.
+ *
+ * The lock uses quintic interpolation from the joint state captured in Enter()
+ * to the configured target pose. The interpolated velocity is preserved in qd_des_
+ * so the low-level controller sees a smooth transition. It deliberately does not
+ * rewrite mlp_net_action_, because that value is part of the policy observation
+ * and should remain the policy's own previous output.
+ */
+void RlWalkingExampleRunner::ApplyUpperBodyLock() {
+  if (!upper_body_lock_enabled_ || !upper_body_lock_initialized_) {
+    return;
+  }
+
+  if (upper_body_lock_interpolation_duration_ <= 0.0) {
+    const int num_locked_joints = static_cast<int>(upper_body_lock_joint_idx_.size());
+    for (int i = 0; i < num_locked_joints; ++i) {
+      const int joint_idx = upper_body_lock_joint_idx_(i);
+      q_des_(joint_idx) = upper_body_lock_target_q_(i);
+      qd_des_(joint_idx) = 0.0;
+    }
+    return;
+  }
+
+  const double phase = std::min(static_cast<double>(time_), upper_body_lock_interpolation_duration_);
+  const int num_locked_joints = static_cast<int>(upper_body_lock_joint_idx_.size());
+  for (int i = 0; i < num_locked_joints; ++i) {
+    const int joint_idx = upper_body_lock_joint_idx_(i);
+    double q_cmd = 0.0;
+    double qd_cmd = 0.0;
+    math::QuinticInterpolate(initial_joint_q_(joint_idx), upper_body_lock_target_q_(i),
+                             upper_body_lock_interpolation_duration_, phase, q_cmd, qd_cmd);
+    q_des_(joint_idx) = q_cmd;
+    qd_des_(joint_idx) = qd_cmd;
+  }
 }
 
 // ============================================================================
@@ -391,7 +541,7 @@ void RlWalkingExampleRunner::CalculateMotorCommand() {
  *
  * Sets PD control parameters via the ControlOutput interface:
  *   - q_des_:      Target joint positions [rad]
- *   - qd_des_:     Target joint velocities [rad/s] (set to 0, pure position control)
+ *   - qd_des_:     Target joint velocities [rad/s] (zero except during upper-body interpolation)
  *   - joint_kp_:   PD controller proportional gain
  *   - joint_kd_:   PD controller derivative gain
  *   - tau_ff_des_: Feedforward torque [Nm] (set to 0)
@@ -403,10 +553,6 @@ void RlWalkingExampleRunner::CalculateMotorCommand() {
  *       secondary developers can modify tau_ff_des_ before calling SetCommand().
  */
 void RlWalkingExampleRunner::SendMotorCommand() {
-  // Target velocity and feedforward torque are both zero (pure PD position control mode)
-  qd_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
-  tau_ff_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
-
   // Write control commands to the output buffer for dispatch to motor drivers
   GetMutableOutput().SetCommand(q_des_, qd_des_, joint_kp_, joint_kd_, tau_ff_des_);
 }

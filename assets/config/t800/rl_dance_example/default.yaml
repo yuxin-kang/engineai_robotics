@@ -151,3 +151,6 @@ action_scale:
     0.2,
   ]
 resident_control: true
+lower_body_startup_interpolation_duration: 0.1
+upper_body_startup_interpolation_duration: 0.5
+lower_body_policy_blend_duration: 0.05

@@ -45,6 +45,8 @@ mode:
       scope: rl_walking_example/default
     - tag: rl_dance_example
       scope: rl_dance_example/default
+    - tag: rl_getup_example
+      scope: rl_getup_example/default
     - tag: rl_punch_example
       scope: rl_punch_example/default
     - tag: rl_zhiquan_combo_example
@@ -85,6 +87,8 @@ mode:
       scope: rl_walking_example/default
     - tag: rl_dance_example
       scope: rl_dance_example/default
+    - tag: rl_getup_example
+      scope: rl_getup_example/default
     - tag: rl_punch_example
       scope: rl_punch_example/default
     - tag: rl_zhiquan_combo_example

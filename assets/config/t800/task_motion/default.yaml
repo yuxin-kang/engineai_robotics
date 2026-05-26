@@ -22,6 +22,7 @@ tasks:
     manual_transition:
       - idle
       - pd_stand
+      - getup
     key: [LB, RB]
 
   - motion: pd_stand
@@ -34,6 +35,7 @@ tasks:
       - passive
       - walk
       - dance
+      - getup
       - punch
       - zhiquan_combo
       - kick_540cut
@@ -55,6 +57,18 @@ tasks:
       - kick_540cut
       - zhiquan_base
     key: [LB, B]
+
+  - motion: getup
+    period: 0.01
+    runner:
+      - name: rl_getup_example_runner
+        enabled: true
+        param_tag: rl_getup_example
+    manual_transition:
+      - passive
+      - pd_stand
+      - walk
+    key: [RB, START]
 
   - motion: dance
     period: 0.02

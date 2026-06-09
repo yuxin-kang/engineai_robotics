@@ -1,0 +1,134 @@
+## t800 当前操作说明
+
+依据当前代码和配置，以 t800 为准：
+- active_mode 当前是 sim，见 assets/config/t800/mode.yaml:1。
+- robot 和 sim 模式都会加载 rl_getup_example，见 assets/config/t800/mode.yaml:48 和 assets/config/t800/mode.yaml:90。
+- 真实按键以 assets/config/t800/task_motion/default.yaml 为准，README 里的状态表偏旧。
+
+一、启动
+
+仿真：
+  ./scripts/run_mujoco.sh t800
+
+实机：
+  先确认 assets/config/t800/mode.yaml 里的 active_mode 改成 robot。
+  然后按现场部署方式启动，脚本入口是：
+  sudo ./scripts/run_robot.sh t800
+
+启动后默认进入 idle。建议流程是：
+  1. LB + RB：idle -> passive
+  2. LB + A：passive -> pd_stand，等机器人站稳
+  3. LB + B：pd_stand -> walk
+  4. walk 中用摇杆控制速度，或用 RB 组合键切动作
+  5. 任意异常优先 LB + RB 回 passive
+
+二、基础状态切换
+
+┌──────────┬──────────┬────────────┬──────────────────────┐
+│ 当前状态 │ 目标状态 │ 按键       │ 说明                 │
+├──────────┼──────────┼────────────┼──────────────────────┤
+│ idle     │ passive  │ LB + RB    │ 进入阻尼/被动态      │
+│ passive  │ idle     │ LB + START │ 回 idle              │
+│ passive  │ pd_stand │ LB + A     │ 进入稳定站立         │
+│ passive  │ getup    │ RB + START │ 起身动作             │
+│ pd_stand │ passive  │ LB + RB    │ 回阻尼/被动态        │
+│ pd_stand │ walk     │ LB + B     │ 进入行走             │
+│ pd_stand │ getup    │ RB + START │ 起身动作             │
+│ walk     │ pd_stand │ LB + A     │ 回稳定站立           │
+│ walk     │ passive  │ LB + RB    │ 回阻尼/被动态        │
+└──────────┴──────────┴────────────┴──────────────────────┘
+
+三、walk 中可切换的动作
+
+walk 可以直接切到 5 个全身动作：dance、punch、zhiquan_combo、kick_540cut、zhiquan_base。
+这些动作都复用 rl_dance_example_runner，只是 param_tag 不同，加载不同 policy/轨迹。
+动作结束后配置 auto_transition: walk，会自动回 walk；如果没有自动回，手动 LB + B 回 walk。
+
+┌───────────────┬─────────────────┬────────────────┐
+│ 目标状态      │ 动作含义        │ 按键           │
+├───────────────┼─────────────────┼────────────────┤
+│ dance         │ victory 舞蹈    │ RB + B         │
+│ punch         │ 出拳/摆拳动作   │ RB + 十字键上  │
+│ zhiquan_combo │ 直拳 combo      │ RB + 十字键下  │
+│ kick_540cut   │ 540 回旋踢/切腿 │ RB + 十字键右  │
+│ zhiquan_base  │ 基础直拳        │ RB + 十字键左  │
+│ pd_stand      │ 回稳定站立      │ LB + A         │
+│ passive       │ 软急停/阻尼被动 │ LB + RB        │
+└───────────────┴─────────────────┴────────────────┘
+
+十字键映射来自 core/include/data/gamepad_info/gamepad_info.h:
+- CROSS_X_UP 是十字键上，CROSS_X_DOWN 是十字键下。
+- CROSS_Y_LEFT 是十字键左，CROSS_Y_RIGHT 是十字键右。
+
+四、walk 摇杆控制
+
+行走状态使用 rl_walking_example_runner：
+- 左摇杆前后控制 x 方向速度。
+- 左摇杆左右控制 y 方向速度。
+- 右摇杆左右控制 yaw 方向速度。
+
+代码位置：
+- 遥控命令解析：src/runner/rl_walking_example/src/rl_walking_example_runner.cc:266
+- walk 每周期流程：src/runner/rl_walking_example/src/rl_walking_example_runner.cc:204
+
+当前 walk 开启了上半身锁定：
+- 配置：assets/config/t800/rl_walking_example/default.yaml:72
+- 锁定目标：assets/config/t800/rl_walking_example/default.yaml:73
+- 插值时间：upper_body_lock_interpolation_duration: 0.6
+- 实现：src/runner/rl_walking_example/src/rl_walking_example_runner.cc:432 和 :507
+
+五、getup 起身
+
+getup 当前已合入并接到状态机：
+- passive -> getup：RB + START
+- pd_stand -> getup：RB + START
+- getup 可手动回 passive、pd_stand、walk
+
+getup runner 和参数：
+- 状态机入口：assets/config/t800/task_motion/default.yaml:61
+- runner 名称：rl_getup_example_runner
+- policy 文件：assets/config/t800/rl_getup_example/default.yaml:3
+- 参数类：src/data/_param/rl_getup_example_param/rl_getup_example_param.h:12
+- runner 注册：src/runner/rl_getup_example/include/rl_getup_example/rl_getup_example_runner.h:72
+
+getup 安全/退出条件：
+- 进入前会检查姿态和角速度，见 src/runner/rl_getup_example/src/rl_getup_example_runner.cc:247。
+- 如果已经接近直立，getup 会拒绝进入，避免在站立状态重复起身。
+- 成功条件：projected_gravity.z <= -0.9 且角速度范数 <= 2.0，并保持 0.3s。
+- 超时：8.0s。
+- 成功或超时都会进入 TryExit，见 src/runner/rl_getup_example/src/rl_getup_example_runner.cc:387。
+
+六、动作衔接参数
+
+dance、punch、zhiquan_combo、kick_540cut、zhiquan_base 当前都有启动衔接：
+- lower_body_startup_interpolation_duration: 0.1
+- upper_body_startup_interpolation_duration: 0.5
+- lower_body_policy_blend_duration: 0.05
+
+含义：
+- 0 ~ m：不跑 tracking policy，腿 + TORSO 插到参考动作第 0 帧。
+- 0 ~ m+n：肩/肘/头按总时长插值到 policy 运行 n 秒后的参考帧。
+- m：policy 从 policy_step = 0 开始启动。
+- m ~ m+blend：腿 + TORSO 从第 0 帧目标短暂 blend 到 policy 输出。
+- m+n 后：全身完全走 tracking policy。
+
+代码位置：
+- 上/下半身分组：src/runner/rl_dance_example/src/rl_dance_example_runner.cc:48
+- 启动衔接初始化：src/runner/rl_dance_example/src/rl_dance_example_runner.cc:401
+- 下半身启动插值：src/runner/rl_dance_example/src/rl_dance_example_runner.cc:513
+- 上半身启动插值：src/runner/rl_dance_example/src/rl_dance_example_runner.cc:531
+- 下半身 policy blend：src/runner/rl_dance_example/src/rl_dance_example_runner.cc:549
+
+参数位置：
+- dance：assets/config/t800/rl_dance_example/default.yaml:154
+- punch：assets/config/t800/rl_punch_example/default.yaml:30
+- zhiquan_combo：assets/config/t800/rl_zhiquan_combo_example/default.yaml:30
+- kick_540cut：assets/config/t800/rl_540cut_example/default.yaml:30
+- zhiquan_base：assets/config/t800/rl_zhiquan_base_example/default.yaml:30
+
+七、安全备注
+
+- t800 的真实状态机以 assets/config/t800/task_motion/default.yaml 为准。
+- 任意动作异常时，优先 LB + RB 回 passive。
+- 实机上建议先吊挂或做好保护，确认 pd_stand 稳定后再进入 walk 或全身动作。
+- getup 是独立 RL 起身策略，不是 walk/dance 那套 tracking policy。

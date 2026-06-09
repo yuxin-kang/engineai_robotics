@@ -11,6 +11,7 @@ file(GLOB_RECURSE head_files ${CMAKE_CURRENT_SOURCE_DIR}/*.h ${CMAKE_CURRENT_SOU
 file(GLOB_RECURSE souce_files ${CMAKE_CURRENT_SOURCE_DIR}/*.cc ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 file(GLOB_RECURSE test_files  ${CMAKE_CURRENT_SOURCE_DIR}/test_*.cc ${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp)
 list(REMOVE_ITEM souce_files ${test_files})
+list(FILTER souce_files EXCLUDE REGEX ".*\\(copy\\).*")
 
 # Add target
 add_library(${CURRENT_TARGET_NAME} SHARED)

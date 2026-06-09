@@ -1,6 +1,7 @@
 #pragma once
 
 #include <iostream>
+#include <optional>
 
 #include "basic_param/basic_param.h"
 #include "parameter/parameter_loader.h"
@@ -48,6 +49,9 @@ class RlWalkingExampleParam : public BasicParam {
   std::vector<Eigen::VectorXd> LOAD_PARAM(joint_kp);
   std::vector<Eigen::VectorXd> LOAD_PARAM(joint_kd);
   std::vector<Eigen::VectorXd> LOAD_PARAM(action_scale);
+  std::optional<bool> LOAD_PARAM(upper_body_lock_enabled);
+  std::optional<Eigen::VectorXd> LOAD_PARAM(upper_body_lock_joint_q);
+  std::optional<double> LOAD_PARAM(upper_body_lock_interpolation_duration);
 
   float LOAD_PARAM(control_dt);
 
@@ -63,6 +67,9 @@ class RlWalkingExampleParam : public BasicParam {
     LOAD_PARAM(default_joint_q);
     LOAD_PARAM(joint_kp);
     LOAD_PARAM(joint_kd);
+    LOAD_PARAM(upper_body_lock_enabled);
+    LOAD_PARAM(upper_body_lock_joint_q);
+    LOAD_PARAM(upper_body_lock_interpolation_duration);
     LOAD_PARAM(enable_remote_command_lpf);
     LOAD_PARAM(remote_command_cut_off_frequency);
     LOAD_PARAM(command_scale_pos);

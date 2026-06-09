@@ -30,12 +30,28 @@
 
 #include "rl_dance_example/rl_dance_example_runner.h"
 
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
 #include <glog/logging.h>
 
+#include "math/interpolation.h"
 #include "math/rotation_matrix.h"
 #include "rl_dance_example/wbt_obs_registry.h"
 
 namespace runner {
+
+namespace {
+
+bool IsUpperBodyJointName(const std::string& joint_name) {
+  return joint_name.find("SHOULDER") != std::string::npos ||
+         joint_name.find("ELBOW") != std::string::npos ||
+         joint_name.find("HEAD") != std::string::npos;
+}
+
+}  // namespace
 
 // ============================================================================
 // Runner Lifecycle Methods
@@ -132,10 +148,15 @@ bool RlDanceExampleRunner::Enter() {
   // --- Step 6: Reset runtime state ---
   is_first_time_ = true;
   policy_step = 0;
+  startup_interpolation_time_ = 0.0;
   GetMutableOutput().Reset();
 
   // Pre-fill observation context fields that remain constant throughout execution
   fillObsContextConstantPart();
+
+  if (!InitializeStartupInterpolation()) {
+    return false;
+  }
 
   LOG(INFO) << "[WbtRunner::Enter] Done, obs_dim=" << total_obs_dim << ", actions=" << param_->num_actions
             << ", frames=" << ref_joint_pos_all_->rows();
@@ -174,13 +195,65 @@ void RlDanceExampleRunner::fillObsContextConstantPart() {
  * so the robot holds the final pose once the trajectory is fully played.
  */
 void RlDanceExampleRunner::Run() {
+  const double control_period = GetControlPeriod();
+
+  if (!startup_policy_started_) {
+    const double startup_phase =
+        std::min(startup_interpolation_time_ + control_period, lower_body_startup_interpolation_duration_);
+
+    q_des_ = startup_full_q_init_;
+    qd_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
+    tau_ff_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
+    ApplyLowerBodyStartupInterpolation(startup_phase);
+    ApplyUpperBodyStartupInterpolation(startup_phase);
+    SendMotorCommand();
+
+    startup_interpolation_time_ = startup_phase;
+    if (startup_interpolation_time_ >= lower_body_startup_interpolation_duration_) {
+      startup_policy_started_ = true;
+      lower_body_policy_blend_time_ = 0.0;
+      lower_body_policy_blend_start_q_ = lower_body_q_target_;
+      is_first_time_ = true;
+      policy_step = 0;
+      mlp_net_action_->setZero();
+    }
+    return;
+  }
+
   CalculateObservation();   // Assemble observation from registered components
   CalculateMotorCommand();  // Run policy inference and compute target positions
+
+  if (lower_body_policy_blend_duration_ > 0.0 &&
+      lower_body_policy_blend_time_ < lower_body_policy_blend_duration_) {
+    double blend_phase = lower_body_policy_blend_time_;
+    if (lower_body_policy_blend_time_ + control_period >= lower_body_policy_blend_duration_) {
+      blend_phase = lower_body_policy_blend_duration_;
+    }
+    ApplyLowerBodyPolicyBlend(blend_phase);
+    lower_body_policy_blend_time_ = blend_phase;
+  }
+
+  if (startup_interpolation_time_ < upper_body_startup_total_duration_) {
+    double upper_phase = startup_interpolation_time_;
+    if (startup_interpolation_time_ + control_period >= upper_body_startup_total_duration_) {
+      upper_phase = upper_body_startup_total_duration_;
+    }
+    ApplyUpperBodyStartupInterpolation(upper_phase);
+    startup_interpolation_time_ = upper_phase;
+  }
+
   SendMotorCommand();       // Send PD commands to motors
 
   // Advance trajectory frame and loop back to the start.
   // policy_step = (policy_step >= max_policy_step) ? 0 : policy_step + 1;
   policy_step = std::min(policy_step + 1, max_policy_step);
+
+  if (lower_body_policy_blend_time_ < lower_body_policy_blend_duration_) {
+    lower_body_policy_blend_time_ += control_period;
+  }
+  if (startup_interpolation_time_ < upper_body_startup_total_duration_) {
+    startup_interpolation_time_ += control_period;
+  }
 }
 
 // ============================================================================
@@ -321,17 +394,190 @@ void RlDanceExampleRunner::CalculateMotorCommand() {
   } else {
     q_des_(*policy2deploy_joint_idx_) += mlp_net_action_->cwiseProduct(action_scale_);
   }
+  qd_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
+  tau_ff_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
+}
+
+bool RlDanceExampleRunner::InitializeStartupInterpolation() {
+  lower_body_startup_interpolation_duration_ =
+      param_->lower_body_startup_interpolation_duration.value_or(0.0);
+  upper_body_startup_interpolation_duration_ =
+      param_->upper_body_startup_interpolation_duration.value_or(
+          param_->startup_interpolation_duration.value_or(0.0));
+  lower_body_policy_blend_duration_ = param_->lower_body_policy_blend_duration.value_or(0.0);
+  upper_body_startup_total_duration_ =
+      lower_body_startup_interpolation_duration_ + upper_body_startup_interpolation_duration_;
+  startup_interpolation_time_ = 0.0;
+  lower_body_policy_blend_time_ = 0.0;
+  startup_policy_started_ = lower_body_startup_interpolation_duration_ <= 0.0;
+  upper_body_interpolation_target_step_ = 0;
+
+  if (lower_body_startup_interpolation_duration_ < 0.0 ||
+      upper_body_startup_interpolation_duration_ < 0.0 ||
+      lower_body_policy_blend_duration_ < 0.0) {
+    LOG(ERROR) << "Startup interpolation durations must be non-negative. lower_body="
+               << lower_body_startup_interpolation_duration_
+               << ", upper_body=" << upper_body_startup_interpolation_duration_
+               << ", lower_body_blend=" << lower_body_policy_blend_duration_;
+    return false;
+  }
+  if ((lower_body_startup_interpolation_duration_ > 0.0 ||
+       upper_body_startup_interpolation_duration_ > 0.0 ||
+       lower_body_policy_blend_duration_ > 0.0) &&
+      runner_period_ <= 0.0) {
+    LOG(WARNING) << "Runner period is not set. Startup interpolation falls back to 0.02s control period.";
+  }
+  if (!ref_joint_pos_all_ || ref_joint_pos_all_->rows() == 0 ||
+      ref_joint_pos_all_->cols() != param_->num_actions) {
+    LOG(ERROR) << "Invalid reference joint position trajectory for startup interpolation.";
+    return false;
+  }
+
+  data_store_->joint_info.GetState(data::JointInfoType::kPosition, q_real_);
+  startup_full_q_init_ = q_real_;
+  upper_body_interpolation_target_step_ =
+      std::min(static_cast<int>(std::ceil(upper_body_startup_interpolation_duration_ / GetControlPeriod())),
+               max_policy_step);
+
+  std::vector<int> lower_body_action_idx;
+  std::vector<int> lower_body_joint_idx;
+  std::vector<int> upper_body_action_idx;
+  std::vector<int> upper_body_joint_idx;
+  for (int action_idx = 0; action_idx < param_->num_actions; ++action_idx) {
+    if (action_idx >= static_cast<int>(param_->joint_names.size())) {
+      LOG(ERROR) << "joint_names size is smaller than num_actions.";
+      return false;
+    }
+    const int joint_idx = (*policy2deploy_joint_idx_)(action_idx);
+    if (IsUpperBodyJointName(param_->joint_names[action_idx])) {
+      upper_body_action_idx.push_back(action_idx);
+      upper_body_joint_idx.push_back(joint_idx);
+    } else {
+      lower_body_action_idx.push_back(action_idx);
+      lower_body_joint_idx.push_back(joint_idx);
+    }
+  }
+
+  if ((lower_body_startup_interpolation_duration_ > 0.0 ||
+       lower_body_policy_blend_duration_ > 0.0) &&
+      lower_body_action_idx.empty()) {
+    LOG(ERROR) << "No lower-body/torso joints found for startup interpolation.";
+    return false;
+  }
+  if (upper_body_startup_interpolation_duration_ > 0.0 && upper_body_action_idx.empty()) {
+    LOG(ERROR) << "No upper-body joints found for startup interpolation.";
+    return false;
+  }
+
+  const int num_lower_body_joints = static_cast<int>(lower_body_action_idx.size());
+  lower_body_startup_joint_idx_.resize(num_lower_body_joints);
+  lower_body_q_init_.resize(num_lower_body_joints);
+  lower_body_q_target_.resize(num_lower_body_joints);
+  lower_body_policy_blend_start_q_.resize(num_lower_body_joints);
+  for (int i = 0; i < num_lower_body_joints; ++i) {
+    const int action_idx = lower_body_action_idx[i];
+    const int joint_idx = lower_body_joint_idx[i];
+    lower_body_startup_joint_idx_(i) = joint_idx;
+    lower_body_q_init_(i) = q_real_(joint_idx);
+    lower_body_q_target_(i) = (*ref_joint_pos_all_)(0, action_idx);
+    lower_body_policy_blend_start_q_(i) = lower_body_q_init_(i);
+  }
+
+  const int num_upper_body_joints = static_cast<int>(upper_body_action_idx.size());
+  upper_body_startup_joint_idx_.resize(num_upper_body_joints);
+  upper_body_q_init_.resize(num_upper_body_joints);
+  upper_body_q_target_.resize(num_upper_body_joints);
+  for (int i = 0; i < num_upper_body_joints; ++i) {
+    const int action_idx = upper_body_action_idx[i];
+    const int joint_idx = upper_body_joint_idx[i];
+    upper_body_startup_joint_idx_(i) = joint_idx;
+    upper_body_q_init_(i) = q_real_(joint_idx);
+    upper_body_q_target_(i) = (*ref_joint_pos_all_)(upper_body_interpolation_target_step_, action_idx);
+  }
+
+  q_des_ = q_real_;
+  qd_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
+  tau_ff_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
+  mlp_net_action_->setZero();
+
+  LOG(INFO) << "[WbtRunner::Enter] Startup transition: lower_body_duration="
+            << lower_body_startup_interpolation_duration_
+            << "s, upper_body_duration=" << upper_body_startup_interpolation_duration_
+            << "s, lower_body_blend=" << lower_body_policy_blend_duration_
+            << "s, upper_target_step=" << upper_body_interpolation_target_step_
+            << ", lower_joints=" << num_lower_body_joints
+            << ", upper_joints=" << num_upper_body_joints;
+  return true;
+}
+
+void RlDanceExampleRunner::ApplyLowerBodyStartupInterpolation(double phase) {
+  if (lower_body_startup_interpolation_duration_ <= 0.0 || lower_body_startup_joint_idx_.size() == 0) {
+    return;
+  }
+
+  const double clamped_phase = std::min(std::max(phase, 0.0), lower_body_startup_interpolation_duration_);
+  const int num_startup_joints = static_cast<int>(lower_body_startup_joint_idx_.size());
+  Eigen::VectorXd q_cmd = Eigen::VectorXd::Zero(num_startup_joints);
+  Eigen::VectorXd qd_cmd = Eigen::VectorXd::Zero(num_startup_joints);
+  math::QuinticInterpolate(lower_body_q_init_, lower_body_q_target_, lower_body_startup_interpolation_duration_,
+                           clamped_phase, q_cmd, qd_cmd);
+  for (int i = 0; i < num_startup_joints; ++i) {
+    const int joint_idx = lower_body_startup_joint_idx_(i);
+    q_des_(joint_idx) = q_cmd(i);
+    qd_des_(joint_idx) = qd_cmd(i);
+  }
+}
+
+void RlDanceExampleRunner::ApplyUpperBodyStartupInterpolation(double phase) {
+  if (upper_body_startup_total_duration_ <= 0.0 || upper_body_startup_joint_idx_.size() == 0) {
+    return;
+  }
+
+  const double clamped_phase = std::min(std::max(phase, 0.0), upper_body_startup_total_duration_);
+  const int num_startup_joints = static_cast<int>(upper_body_startup_joint_idx_.size());
+  Eigen::VectorXd q_cmd = Eigen::VectorXd::Zero(num_startup_joints);
+  Eigen::VectorXd qd_cmd = Eigen::VectorXd::Zero(num_startup_joints);
+  math::QuinticInterpolate(upper_body_q_init_, upper_body_q_target_, upper_body_startup_total_duration_,
+                           clamped_phase, q_cmd, qd_cmd);
+  for (int i = 0; i < num_startup_joints; ++i) {
+    const int joint_idx = upper_body_startup_joint_idx_(i);
+    q_des_(joint_idx) = q_cmd(i);
+    qd_des_(joint_idx) = qd_cmd(i);
+  }
+}
+
+void RlDanceExampleRunner::ApplyLowerBodyPolicyBlend(double phase) {
+  if (lower_body_policy_blend_duration_ <= 0.0 || lower_body_startup_joint_idx_.size() == 0) {
+    return;
+  }
+
+  const double clamped_phase = std::min(std::max(phase, 0.0), lower_body_policy_blend_duration_);
+  const int num_blend_joints = static_cast<int>(lower_body_startup_joint_idx_.size());
+  Eigen::VectorXd q_policy = Eigen::VectorXd::Zero(num_blend_joints);
+  Eigen::VectorXd q_cmd = Eigen::VectorXd::Zero(num_blend_joints);
+  for (int i = 0; i < num_blend_joints; ++i) {
+    q_policy(i) = q_des_(lower_body_startup_joint_idx_(i));
+  }
+  math::QuinticInterpolate(lower_body_policy_blend_start_q_, q_policy, lower_body_policy_blend_duration_,
+                           clamped_phase, q_cmd);
+  for (int i = 0; i < num_blend_joints; ++i) {
+    const int joint_idx = lower_body_startup_joint_idx_(i);
+    q_des_(joint_idx) = q_cmd(i);
+    qd_des_(joint_idx) = 0.0;
+  }
+}
+
+double RlDanceExampleRunner::GetControlPeriod() const {
+  constexpr double kFallbackControlPeriod = 0.02;
+  return runner_period_ > 0.0 ? runner_period_ : kFallbackControlPeriod;
 }
 
 /**
  * @brief Sends computed target positions to the motor controllers via PD control.
  *
- * Sets target velocity and feedforward torque to zero (pure PD position control).
- * The low-level driver computes: tau = kp*(q_des-q) + kd*(0-qd) + 0
+ * The low-level driver computes: tau = kp*(q_des-q) + kd*(qd_des-qd) + tau_ff
  */
 void RlDanceExampleRunner::SendMotorCommand() {
-  qd_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
-  tau_ff_des_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
   GetMutableOutput().SetCommand(q_des_, qd_des_, joint_kp_, joint_kd_, tau_ff_des_);
 }
 

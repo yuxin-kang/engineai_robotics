@@ -29,6 +29,8 @@ class RlWalkingExampleRunner : public MotionRunner {
   void UpdateRemoteCommand();
   void CalculateObservation();
   void CalculateMotorCommand();
+  bool InitializeUpperBodyLock();
+  void ApplyUpperBodyLock();
   void SendMotorCommand();
 
   std::shared_ptr<data::RlWalkingExampleParam> param_;
@@ -47,6 +49,13 @@ class RlWalkingExampleRunner : public MotionRunner {
   Eigen::VectorXd tau_ff_des_;
   Eigen::VectorXi active_joint_idx_;
   Eigen::VectorXd initial_joint_q_;
+
+  bool upper_body_lock_enabled_ = false;
+  bool upper_body_lock_initialized_ = false;
+  double upper_body_lock_interpolation_duration_ = 0.0;
+  Eigen::VectorXi upper_body_lock_joint_idx_;
+  Eigen::VectorXi upper_body_lock_action_idx_;
+  Eigen::VectorXd upper_body_lock_target_q_;
 
   Eigen::VectorXd default_joint_q_;
   Eigen::VectorXd joint_kp_;

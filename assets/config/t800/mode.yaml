@@ -43,6 +43,8 @@ mode:
       scope: pd_stand/robot
     - tag: rl_walking_example
       scope: rl_walking_example/default
+    - tag: rl_walking_leolab_example
+      scope: rl_walking_leolab_example/default
     - tag: rl_dance_example
       scope: rl_dance_example/default
     - tag: rl_getup_example
@@ -85,6 +87,8 @@ mode:
       scope: pd_stand/default
     - tag: rl_walking_example
       scope: rl_walking_example/default
+    - tag: rl_walking_leolab_example
+      scope: rl_walking_leolab_example/default
     - tag: rl_dance_example
       scope: rl_dance_example/default
     - tag: rl_getup_example

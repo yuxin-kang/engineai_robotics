@@ -10,6 +10,7 @@
 #include "math/first_order_low_pass_filter.h"
 #include "math/mnn_model.h"
 #include "parameter/global_config_initializer.h"
+#include "rl_walking_leolab_example/mnn_recurrent_model.h"
 #include "rl_walking_leolab_example_param/rl_walking_leolab_example_param.h"
 
 namespace runner {
@@ -46,9 +47,12 @@ class RlWalkingLeolabExampleRunner : public MotionRunner {
   bool policy_output_valid_ = true;
 
   std::unique_ptr<math::MNNModel> mlp_net_;
+  std::unique_ptr<math::MNNRecurrentModel> recurrent_net_;
   Eigen::MatrixXd observation_history_;
   Eigen::VectorXd policy_observation_;
   Eigen::VectorXd mlp_net_action_;
+  Eigen::VectorXf recurrent_hidden_;
+  Eigen::VectorXf recurrent_cell_;
 
   Eigen::VectorXd q_real_;
   Eigen::VectorXd qd_real_;

@@ -2,7 +2,14 @@
 # Policy observation layout:
 # base_ang_vel(3) + projected_gravity(3) + velocity_commands(3)
 # + joint_pos(25) + joint_vel(25) + previous_raw_actions(25)
-policy_file: "rl_walking_leolab_example/policies/policy.mnn"
+policy_file: "rl_walking_leolab_example/policies/boxing_policy.mnn"
+policy_recurrent: true
+observation_input_name: "observation"
+hidden_input_name: "memory_in__hidden"
+cell_input_name: "memory_in__cell"
+action_output_name: "action"
+hidden_output_name: "memory_out__hidden"
+cell_output_name: "memory_out__cell"
 
 num_one_step_observations: 84
 num_observations: 84
@@ -67,38 +74,39 @@ joint_names:
     "J24_HEAD_YAW",
   ]
 
-# leo_lab t800_tuned_v4 action term keeps head action dimensions in the policy
-# but overrides them to zero before applying the joint-position action.
-override_action_joint_names: ["J27_HEAD_PITCH", "J28_HEAD_YAW"]
+# Boxing AMP policy controls all 25 joints, including the guard pose and head.
+# Keep this list empty so the deploy path does not silently remove upper-body
+# actions learned by the policy.
+override_action_joint_names: []
 override_action_value: 0.0
 
 default_joint_pos:
   [
+    -0.548942,
+    0.220542,
+    -0.119339,
+    0.279160,
     -0.14,
     0.0,
-    0.0,
-    0.28,
+    -0.235541,
+    -0.223292,
+    -0.102872,
+    0.257664,
     -0.14,
     0.0,
-    -0.14,
-    0.0,
-    0.0,
-    0.28,
-    -0.14,
-    0.0,
-    0.0,
-    0.0,
-    0.15,
-    0.0,
-    -0.25,
-    0.0,
-    0.0,
-    -0.15,
-    0.0,
-    -0.25,
-    0.0,
-    0.0,
-    0.0,
+    0.006373,
+    -1.006467,
+    0.540767,
+    0.313282,
+    -1.331819,
+    0.124102,
+    -1.138289,
+    -0.136425,
+    0.197952,
+    -1.815755,
+    -0.623839,
+    0.052337,
+    0.621251,
   ]
 
 joint_stiffness:
@@ -174,18 +182,18 @@ action_scale:
     0.5,
     0.2,
     0.2,
+    0.4,
+    0.3,
+    0.3,
+    0.4,
+    0.3,
+    0.4,
+    0.3,
+    0.3,
+    0.4,
+    0.4,
     0.2,
-    0.2,
-    0.05,
-    0.2,
-    0.05,
-    0.2,
-    0.2,
-    0.05,
-    0.2,
-    0.05,
-    0.2,
-    0.2,
+    0.3,
   ]
 
 action_clip: 100.0

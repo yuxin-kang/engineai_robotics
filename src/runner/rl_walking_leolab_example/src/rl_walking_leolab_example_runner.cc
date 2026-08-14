@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <unordered_set>
+#include <utility>
 
 #include <glog/logging.h>
 
@@ -43,10 +44,22 @@ bool RlWalkingLeolabExampleRunner::Enter() {
 
   const std::string policy_path =
       common::PathJoin(common::GlobalPathManager::GetInstance().GetConfigPath(), param_->policy_file);
-  mlp_net_ = std::make_unique<math::MNNModel>(policy_path);
-  if (!mlp_net_) {
-    LOG(ERROR) << "[RlWalkingLeolabExampleRunner::Enter] Failed to load policy: " << policy_path;
-    return false;
+  mlp_net_.reset();
+  recurrent_net_.reset();
+  if (param_->policy_recurrent) {
+    recurrent_net_ = std::make_unique<math::MNNRecurrentModel>(
+        policy_path, param_->observation_input_name, param_->hidden_input_name, param_->cell_input_name,
+        param_->action_output_name, param_->hidden_output_name, param_->cell_output_name);
+    if (!recurrent_net_->IsValid()) {
+      LOG(ERROR) << "[RlWalkingLeolabExampleRunner::Enter] Failed to load recurrent policy: " << policy_path;
+      return false;
+    }
+  } else {
+    mlp_net_ = std::make_unique<math::MNNModel>(policy_path);
+    if (!mlp_net_) {
+      LOG(ERROR) << "[RlWalkingLeolabExampleRunner::Enter] Failed to load policy: " << policy_path;
+      return false;
+    }
   }
 
   if (!BuildJointMapping() || !BuildOverrideActionIndices()) {
@@ -56,6 +69,12 @@ bool RlWalkingLeolabExampleRunner::Enter() {
   observation_history_.setZero(param_->num_one_step_observations, param_->num_include_obs_steps);
   policy_observation_.setZero(param_->num_observations);
   mlp_net_action_.setZero(param_->num_actions);
+  recurrent_hidden_.resize(0);
+  recurrent_cell_.resize(0);
+  if (param_->policy_recurrent) {
+    recurrent_hidden_.setZero(recurrent_net_->HiddenSize());
+    recurrent_cell_.setZero(recurrent_net_->CellSize());
+  }
 
   default_joint_q_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
   joint_kp_ = Eigen::VectorXd::Zero(model_param_->num_total_joints);
@@ -98,6 +117,10 @@ bool RlWalkingLeolabExampleRunner::ValidateParam() const {
   }
   if (param_->num_include_obs_steps <= 0 || param_->num_actions <= 0) {
     LOG(ERROR) << "[RlWalkingLeolabExampleRunner] num_actions and num_include_obs_steps must be positive";
+    return false;
+  }
+  if (param_->policy_recurrent && param_->num_include_obs_steps != 1) {
+    LOG(ERROR) << "[RlWalkingLeolabExampleRunner] recurrent policies require num_include_obs_steps == 1";
     return false;
   }
   if (param_->host_joint_names.size() != static_cast<std::size_t>(param_->num_actions) ||
@@ -147,6 +170,28 @@ bool RlWalkingLeolabExampleRunner::ValidateParam() const {
 }
 
 bool RlWalkingLeolabExampleRunner::ValidatePolicyContract() {
+  if (param_->policy_recurrent) {
+    if (!recurrent_net_ || recurrent_net_->ObservationSize() != param_->num_observations ||
+        recurrent_net_->ActionSize() != param_->num_actions ||
+        recurrent_net_->HiddenSize() <= 0 || recurrent_net_->CellSize() <= 0) {
+      LOG(ERROR) << "[RlWalkingLeolabExampleRunner] Recurrent policy tensor dimensions do not match config";
+      return false;
+    }
+    Eigen::VectorXf action;
+    Eigen::VectorXf hidden_out;
+    Eigen::VectorXf cell_out;
+    const Eigen::VectorXf observation = Eigen::VectorXf::Zero(param_->num_observations);
+    const Eigen::VectorXf hidden_in = Eigen::VectorXf::Zero(recurrent_net_->HiddenSize());
+    const Eigen::VectorXf cell_in = Eigen::VectorXf::Zero(recurrent_net_->CellSize());
+    if (!recurrent_net_->Inference(observation, hidden_in, cell_in, &action, &hidden_out, &cell_out) ||
+        action.size() != param_->num_actions || !action.allFinite()) {
+      LOG(ERROR) << "[RlWalkingLeolabExampleRunner] Recurrent policy dry-run failed";
+      return false;
+    }
+    return true;
+  }
+
+  if (!mlp_net_) return false;
   const Eigen::VectorXd policy_action = (mlp_net_->Inference(policy_observation_.cast<float>())).cast<double>();
   if (policy_action.size() != param_->num_actions) {
     LOG(ERROR) << "[RlWalkingLeolabExampleRunner] Policy output dimension mismatch during Enter: "
@@ -250,7 +295,12 @@ TransitionState RlWalkingLeolabExampleRunner::TryExit() {
   return TransitionState::kCompleted;
 }
 
-bool RlWalkingLeolabExampleRunner::Exit() { return true; }
+bool RlWalkingLeolabExampleRunner::Exit() {
+  recurrent_hidden_.setZero();
+  recurrent_cell_.setZero();
+  mlp_net_action_.setZero();
+  return true;
+}
 
 void RlWalkingLeolabExampleRunner::End() {}
 
@@ -305,7 +355,28 @@ void RlWalkingLeolabExampleRunner::CalculateMotorCommand() {
     return;
   }
 
-  Eigen::VectorXd policy_action = (mlp_net_->Inference(policy_observation_.cast<float>())).cast<double>();
+  Eigen::VectorXd policy_action;
+  if (param_->policy_recurrent) {
+    Eigen::VectorXf action;
+    Eigen::VectorXf hidden_out;
+    Eigen::VectorXf cell_out;
+    if (!recurrent_net_ ||
+        !recurrent_net_->Inference(policy_observation_.cast<float>(), recurrent_hidden_, recurrent_cell_, &action,
+                                   &hidden_out, &cell_out)) {
+      LOG(ERROR) << "[RlWalkingLeolabExampleRunner] Recurrent policy inference failed; holding current pose";
+      HoldCurrentPose();
+      return;
+    }
+    recurrent_hidden_ = std::move(hidden_out);
+    recurrent_cell_ = std::move(cell_out);
+    policy_action = action.cast<double>();
+  } else {
+    if (!mlp_net_) {
+      HoldCurrentPose();
+      return;
+    }
+    policy_action = (mlp_net_->Inference(policy_observation_.cast<float>())).cast<double>();
+  }
   if (policy_action.size() != param_->num_actions || !policy_action.allFinite()) {
     LOG(ERROR) << "[RlWalkingLeolabExampleRunner] Invalid policy action; holding current pose";
     HoldCurrentPose();

@@ -34,7 +34,7 @@ tasks:
     manual_transition:
       - passive
       - walk
-      - walk_leolab
+      - walk_boxing
       - dance
       - getup
       - punch
@@ -52,7 +52,7 @@ tasks:
     manual_transition:
       - passive
       - pd_stand
-      - walk_leolab
+      - walk_boxing
       - dance
       - punch
       - zhiquan_combo
@@ -60,7 +60,7 @@ tasks:
       - zhiquan_base
     key: [LB, B]
 
-  - motion: walk_leolab
+  - motion: walk_boxing
     period: 0.02
     runner:
       - name: rl_walking_leolab_example_runner
@@ -87,7 +87,7 @@ tasks:
       - passive
       - pd_stand
       - walk
-      - walk_leolab
+      - walk_boxing
     key: [RB, START]
 
   - motion: dance
@@ -99,7 +99,7 @@ tasks:
       - passive
       - pd_stand
       - walk
-      - walk_leolab
+      - walk_boxing
     auto_transition: walk
     key: [RB, B]
 
@@ -113,7 +113,7 @@ tasks:
       - passive
       - pd_stand
       - walk
-      - walk_leolab
+      - walk_boxing
     auto_transition: walk
     key: [RB, CROSS_X_UP]
 
@@ -127,7 +127,7 @@ tasks:
       - passive
       - pd_stand
       - walk
-      - walk_leolab
+      - walk_boxing
     auto_transition: walk
     key: [RB, CROSS_X_DOWN]
 
@@ -141,7 +141,7 @@ tasks:
       - passive
       - pd_stand
       - walk
-      - walk_leolab
+      - walk_boxing
     auto_transition: walk
     key: [RB, CROSS_Y_RIGHT]
 
@@ -155,6 +155,6 @@ tasks:
       - passive
       - pd_stand
       - walk
-      - walk_leolab
+      - walk_boxing
     auto_transition: walk
     key: [RB, CROSS_Y_LEFT]

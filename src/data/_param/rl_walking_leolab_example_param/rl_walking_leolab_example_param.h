@@ -17,10 +17,18 @@ class RlWalkingLeolabExampleParam : public BasicParam {
   DEFINE_PARAM_SCOPE(scope_);
 
   std::string LOAD_PARAM(policy_file);
+  bool LOAD_PARAM(policy_recurrent);
   int LOAD_PARAM(num_one_step_observations);
   int LOAD_PARAM(num_observations);
   int LOAD_PARAM(num_actions);
   int LOAD_PARAM(num_include_obs_steps);
+
+  std::string LOAD_PARAM(observation_input_name);
+  std::string LOAD_PARAM(hidden_input_name);
+  std::string LOAD_PARAM(cell_input_name);
+  std::string LOAD_PARAM(action_output_name);
+  std::string LOAD_PARAM(hidden_output_name);
+  std::string LOAD_PARAM(cell_output_name);
 
   std::vector<std::string> LOAD_PARAM(host_joint_names);
   std::vector<std::string> LOAD_PARAM(joint_names);

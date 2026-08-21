@@ -5,11 +5,11 @@
 policy_file: "rl_walking_leolab_example/policies/boxing_policy.mnn"
 policy_recurrent: true
 observation_input_name: "observation"
-hidden_input_name: "memory_in__hidden"
-cell_input_name: "memory_in__cell"
+hidden_input_name: "memory_in.0"
+cell_input_name: "memory_in.1"
 action_output_name: "action"
-hidden_output_name: "memory_out__hidden"
-cell_output_name: "memory_out__cell"
+hidden_output_name: "memory_out.0"
+cell_output_name: "memory_out.1"
 
 num_one_step_observations: 84
 num_observations: 84
@@ -74,7 +74,7 @@ joint_names:
     "J24_HEAD_YAW",
   ]
 
-# Boxing AMP policy controls all 25 joints, including the guard pose and head.
+# The policy controls all 25 joints, including the guard pose and head.
 # Keep this list empty so the deploy path does not silently remove upper-body
 # actions learned by the policy.
 override_action_joint_names: []
@@ -95,18 +95,18 @@ default_joint_pos:
     -0.14,
     0.0,
     0.006373,
-    -1.006467,
-    0.540767,
-    0.313282,
-    -1.331819,
-    0.124102,
-    -1.138289,
-    -0.136425,
-    0.197952,
-    -1.815755,
-    -0.623839,
-    0.052337,
-    0.621251,
+    -1.102601647,
+    0.624912918,
+    -0.099979371,
+    -1.827545285,
+    0.449009985,
+    -1.103196025,
+    0.100985736,
+    0.535527885,
+    -1.722064018,
+    -0.234793335,
+    0.097562753,
+    0.667520046,
   ]
 
 joint_stiffness:
@@ -202,10 +202,13 @@ control_dt: 0.02
 
 enable_remote_command_lpf: true
 remote_command_sampling_frequency: 50.0
-remote_command_cut_off_frequency: 0.1
+remote_command_cut_off_frequency: 0.6
 
-# Conservative real-robot command range inside the leo_lab training envelope.
-command_scale_pos: [1.0, 0.4, 1.0]
-command_scale_neg: [1.0, 0.4, 1.0]
+# Raw gamepad x/y are tactical-frame commands; the runner rotates them into
+# the root-yaw observation frame used by the policy, matching leo_lab Play.
+remote_command_tactical_front_offset_deg: 37.0
+# MN-StdOffset-Target narrow command envelope (m/s, m/s, rad/s).
+command_scale_pos: [1.35, 1.35, 2.65]
+command_scale_neg: [1.35, 1.35, 2.65]
 
 imu_install_bias: [0.0, 0.0, 0.0]

@@ -47,6 +47,7 @@ class RlWalkingLeolabExampleParam : public BasicParam {
   bool LOAD_PARAM(enable_remote_command_lpf);
   double LOAD_PARAM(remote_command_sampling_frequency);
   double LOAD_PARAM(remote_command_cut_off_frequency);
+  double LOAD_PARAM(remote_command_tactical_front_offset_deg);
   Eigen::Vector3d LOAD_PARAM(command_scale_pos);
   Eigen::Vector3d LOAD_PARAM(command_scale_neg);
   std::optional<Eigen::Vector3d> LOAD_PARAM(imu_install_bias);
@@ -58,6 +59,7 @@ class RlWalkingLeolabExampleParam : public BasicParam {
     LOAD_PARAM(action_scale);
     LOAD_PARAM(enable_remote_command_lpf);
     LOAD_PARAM(remote_command_cut_off_frequency);
+    LOAD_PARAM(remote_command_tactical_front_offset_deg);
     LOAD_PARAM(command_scale_pos);
     LOAD_PARAM(command_scale_neg);
   }

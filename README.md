@@ -209,14 +209,15 @@ engineai_robotics_env
 # Enter the container
 engineai_robotics_env
 
-# Run simulation (default robot model)
-./scripts/run_mujoco.sh
+# Terminal 1: start MuJoCo and LCM
+./scripts/run_mujoco.sh t800
 
-# Run with a specific robot model
-./scripts/run_mujoco.sh pm01_edu
+# Terminal 2: start the executor, gamepad input, state machine, and policy runners
+./run.sh t800
 ```
 
-After launching, use the remote controller to switch states.
+The two processes above must run together. `run_mujoco.sh` starts only the simulator and does not start the gamepad input path; the remote controller can switch states only after both processes are running.
+For another robot model, replace `t800` with the corresponding model name.
 
 #### 1.5.3 Improving Simulation Performance
 

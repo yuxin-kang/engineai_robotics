@@ -5,17 +5,41 @@
 - robot 和 sim 模式都会加载 rl_getup_example，见 assets/config/t800/mode.yaml:48 和 assets/config/t800/mode.yaml:90。
 - 真实按键以 assets/config/t800/task_motion/default.yaml 为准，README 里的状态表偏旧。
 
+
+拳击抱架走路模型处理：
+
+  cd /home/xjh/workspace/zq_leo
+
+  python scripts/cusrl/export.py \
+    --task LeoLab-Locomotion-T800-AMP-Flat-MN-StdOffset-Target \
+    --load_run "/home/xjh/workspace/zq/zq_leo/logs/cusrl/8.16.o.t/ckpt/ckpt_60000.pt" \
+    --format onnx \
+    --output_dir exported/cusrl/t800_amp
+
+环境安装：pip install MNN==3.0.0
+
+python -m MNN.tools.mnnconvert \
+    -f ONNX \
+    --modelFile <actor.onnx路径> \
+    --MNNModel /home/xjh/workspace/zq/engineai_robotics_new/assets/config/t800/rl_walking_leolab_example/policies/boxing_policy.mnn \
+    --bizCode MNN
+
+按照导出的actor.yaml修改default.yaml
+
 一、启动
 
 仿真：
   ./scripts/run_mujoco.sh t800
+  ./run.sh t800
+  两条命令需要在同一个容器内分别打开两个终端运行：前者启动 MuJoCo 和 LCM，后者启动 executor、遥控器输入、状态机和策略 runner。
+  只运行 run_mujoco.sh 不会启动遥控器输入链路；仿真时 active_mode 保持为 sim，不要使用 scripts/run_robot.sh。
 
 实机：
   先确认 assets/config/t800/mode.yaml 里的 active_mode 改成 robot。
   然后按现场部署方式启动，脚本入口是：
   sudo ./scripts/run_robot.sh t800
 
-启动后默认进入 idle。建议流程是：
+src_executor 启动后默认进入 idle。建议流程是：
   1. LB + RB：idle -> passive
   2. LB + A：passive -> pd_stand，等机器人站稳
   3. LB + B：pd_stand -> walk
@@ -37,10 +61,12 @@
 │ walk     │ pd_stand │ LB + A     │ 回稳定站立           │
 │ walk     │ passive  │ LB + RB    │ 回阻尼/被动态        │
 └──────────┴──────────┴────────────┴──────────────────────┘
+补充：pd_stand 或 walk 按 LB + Y 进入 walk_boxing；walk_boxing 按 LB + B 回普通 walk。
 
-三、walk 中可切换的动作
+三、walk 与拳击抱架行走
 
-walk 可以直接切到 5 个全身动作：dance、punch、zhiquan_combo、kick_540cut、zhiquan_base。
+walk 使用普通行走策略；walk_boxing 使用拳击抱架行走策略。普通 walk 可以直接切到 5 个全身动作：dance、punch、zhiquan_combo、kick_540cut、zhiquan_base。
+从 pd_stand 或 walk 按 LB + Y 进入 walk_boxing；walk_boxing 中摇杆控制方式与普通 walk 相同。
 这些动作都复用 rl_dance_example_runner，只是 param_tag 不同，加载不同 policy/轨迹。
 动作结束后配置 auto_transition: walk，会自动回 walk；如果没有自动回，手动 LB + B 回 walk。
 
@@ -62,10 +88,11 @@ walk 可以直接切到 5 个全身动作：dance、punch、zhiquan_combo、kick
 
 四、walk 摇杆控制
 
-行走状态使用 rl_walking_example_runner：
+普通 walk 使用 rl_walking_example_runner：
 - 左摇杆前后控制 x 方向速度。
 - 左摇杆左右控制 y 方向速度。
 - 右摇杆左右控制 yaw 方向速度。
+拳击抱架 walk_boxing 使用 rl_walking_leolab_example_runner，摇杆映射相同。
 
 代码位置：
 - 遥控命令解析：src/runner/rl_walking_example/src/rl_walking_example_runner.cc:266

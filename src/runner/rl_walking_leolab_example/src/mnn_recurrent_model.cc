@@ -49,13 +49,15 @@ bool CopyIntoTensor(MNN::Tensor* tensor, const Eigen::VectorXf& values) {
   float* host_data = host_tensor.host<float>();
   if (!host_data) return false;
   std::copy(values.data(), values.data() + values.size(), host_data);
-  return tensor->copyFromHostTensor(&host_tensor) == MNN::NO_ERROR;
+  // MNN 2.9.5 returns bool here; true means the copy succeeded.
+  return tensor->copyFromHostTensor(&host_tensor);
 }
 
 bool CopyFromTensor(MNN::Tensor* tensor, Eigen::VectorXf* values) {
   if (!tensor || !values) return false;
   MNN::Tensor host_tensor(tensor, MNN::Tensor::CAFFE);
-  if (tensor->copyToHostTensor(&host_tensor) != MNN::NO_ERROR) return false;
+  // MNN 2.9.5 returns bool here; true means the copy succeeded.
+  if (!tensor->copyToHostTensor(&host_tensor)) return false;
   const float* host_data = host_tensor.host<float>();
   if (!host_data) return false;
   values->resize(static_cast<int>(tensor->elementSize()));

@@ -200,14 +200,15 @@ engineai_robotics_env
 # 进入容器
 engineai_robotics_env
 
-# 运行仿真（默认机型）
-./scripts/run_mujoco.sh
+# 终端 1：启动 MuJoCo 和 LCM
+./scripts/run_mujoco.sh t800
 
-# 指定机型运行
-./scripts/run_mujoco.sh pm01_edu
+# 终端 2：启动 executor、遥控器输入、状态机和策略 runner
+./run.sh t800
 ```
 
-运行后即可通过遥控器按键切换状态。
+仿真需要同时运行上面的两个进程。`run_mujoco.sh` 只启动仿真进程，不会启动遥控器输入链路；两个进程都启动后，才可以通过遥控器切换状态。
+其他机型只需将命令中的 `t800` 替换为对应机型名称。
 
 #### 1.5.3 仿真性能提升
 

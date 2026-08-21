@@ -162,6 +162,10 @@ bool RlWalkingLeolabExampleRunner::ValidateParam() const {
     LOG(ERROR) << "[RlWalkingLeolabExampleRunner] command scales contain non-finite values";
     return false;
   }
+  if (!std::isfinite(param_->remote_command_tactical_front_offset_deg)) {
+    LOG(ERROR) << "[RlWalkingLeolabExampleRunner] tactical-front offset must be finite";
+    return false;
+  }
   if (param_->imu_install_bias.has_value() && !param_->imu_install_bias->allFinite()) {
     LOG(ERROR) << "[RlWalkingLeolabExampleRunner] imu_install_bias contains non-finite values";
     return false;
@@ -306,12 +310,25 @@ void RlWalkingLeolabExampleRunner::End() {}
 
 void RlWalkingLeolabExampleRunner::UpdateRemoteCommand() {
   const auto& gamepad = data_store_->gamepad_info.Get();
-  command_.x() = (gamepad->LeftStick_X >= 0.0) ? gamepad->LeftStick_X * param_->command_scale_pos.x()
-                                               : gamepad->LeftStick_X * param_->command_scale_neg.x();
-  command_.y() = (gamepad->LeftStick_Y >= 0.0) ? gamepad->LeftStick_Y * param_->command_scale_pos.y()
-                                               : gamepad->LeftStick_Y * param_->command_scale_neg.y();
-  command_.z() = (gamepad->RightStick_Y >= 0.0) ? gamepad->RightStick_Y * param_->command_scale_pos.z()
-                                                : gamepad->RightStick_Y * param_->command_scale_neg.z();
+  Eigen::Vector3d tactical_command;
+  tactical_command.x() = (gamepad->LeftStick_X >= 0.0)
+                             ? gamepad->LeftStick_X * param_->command_scale_pos.x()
+                             : gamepad->LeftStick_X * param_->command_scale_neg.x();
+  tactical_command.y() = (gamepad->LeftStick_Y >= 0.0)
+                             ? gamepad->LeftStick_Y * param_->command_scale_pos.y()
+                             : gamepad->LeftStick_Y * param_->command_scale_neg.y();
+  tactical_command.z() = (gamepad->RightStick_Y >= 0.0)
+                             ? gamepad->RightStick_Y * param_->command_scale_pos.z()
+                             : gamepad->RightStick_Y * param_->command_scale_neg.z();
+
+  // leo_lab samples/teleoperates in a tactical frame, while the policy
+  // observation consumes root-yaw-frame velocity. Match its +37 deg rotation.
+  const double offset = param_->remote_command_tactical_front_offset_deg * std::acos(-1.0) / 180.0;
+  const double cosine = std::cos(offset);
+  const double sine = std::sin(offset);
+  command_.x() = cosine * tactical_command.x() - sine * tactical_command.y();
+  command_.y() = sine * tactical_command.x() + cosine * tactical_command.y();
+  command_.z() = tactical_command.z();
   if (param_->enable_remote_command_lpf) {
     command_ = lpf_command_->Update(command_);
   }
